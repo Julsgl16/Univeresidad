@@ -1,0 +1,599 @@
+#include <iostream>
+#include <windows.h>
+#include <sql.h>
+#include <sqlext.h>
+#include <string>
+using namespace std;
+
+// =============================================
+// VARIABLES GLOBALES DE CONEXION
+// =============================================
+SQLHENV hEnv;
+SQLHDBC hDbc;
+SQLHSTMT hStmt;
+
+// =============================================
+// FUNCION: Mostrar errores SQL
+// =============================================
+void mostrarError(SQLSMALLINT tipo, SQLHANDLE handle) {
+    SQLWCHAR estado[6], mensaje[256];
+    SQLINTEGER error;
+    SQLSMALLINT longitud;
+    SQLGetDiagRec(tipo, handle, 1, estado, &error, mensaje, sizeof(mensaje), &longitud);
+    wcout << L"Error SQL: " << mensaje << endl;
+}
+
+// =============================================
+// FUNCION: Conectar a la base de datos
+// =============================================
+bool conectar() {
+    SQLAllocHandle(SQL_HANDLE_ENV, SQL_NULL_HANDLE, &hEnv);
+    SQLSetEnvAttr(hEnv, SQL_ATTR_ODBC_VERSION, (void*)SQL_OV_ODBC3, 0);
+    SQLAllocHandle(SQL_HANDLE_DBC, hEnv, &hDbc);
+
+    SQLRETURN ret = SQLDriverConnect(
+        hDbc, NULL,
+        (SQLWCHAR*)L"DSN=MySQL Connection;UID=root;PWD=1707;",
+        SQL_NTS, NULL, 0, NULL, SQL_DRIVER_NOPROMPT
+    );
+
+    if (ret == SQL_SUCCESS || ret == SQL_SUCCESS_WITH_INFO) {
+        wcout << L"Conexion exitosa a la base de datos universidad." << endl;
+        return true;
+    }
+    else {
+        mostrarError(SQL_HANDLE_DBC, hDbc);
+        return false;
+    }
+}
+
+// =============================================
+// FUNCION: Desconectar
+// =============================================
+void desconectar() {
+    SQLDisconnect(hDbc);
+    SQLFreeHandle(SQL_HANDLE_DBC, hDbc);
+    SQLFreeHandle(SQL_HANDLE_ENV, hEnv);
+    wcout << L"\nConexion cerrada correctamente. Hasta luego!" << endl;
+}
+
+// =============================================
+// FUNCION: Ejecutar consulta simple (INSERT/UPDATE/DELETE)
+// =============================================
+bool ejecutarSQL(const wstring& sql) {
+    SQLAllocHandle(SQL_HANDLE_STMT, hDbc, &hStmt);
+    SQLRETURN ret = SQLExecDirect(hStmt, (SQLWCHAR*)sql.c_str(), SQL_NTS);
+    if (ret != SQL_SUCCESS && ret != SQL_SUCCESS_WITH_INFO) {
+        mostrarError(SQL_HANDLE_STMT, hStmt);
+        SQLFreeHandle(SQL_HANDLE_STMT, hStmt);
+        return false;
+    }
+    SQLFreeHandle(SQL_HANDLE_STMT, hStmt);
+    return true;
+}
+
+// =============================================
+// ===== MODULO ALUMNOS =====
+// =============================================
+
+void listarAlumnos() {
+    wcout << L"\n===== LISTADO DE ALUMNOS =====" << endl;
+    wcout << L"--------------------------------------------------------------" << endl;
+    wcout << L"ID   | Nombres         | Apellidos       | Carnet | Cursos            | Seccion" << endl;
+    wcout << L"--------------------------------------------------------------" << endl;
+
+    SQLAllocHandle(SQL_HANDLE_STMT, hDbc, &hStmt);
+
+    wstring sql = L"SELECT a.id_alumnos, a.nombres, a.apellidos, a.carnet, "
+        L"IFNULL(GROUP_CONCAT(c.nombrecurso SEPARATOR ', '), 'Sin cursos') AS cursos, "
+        L"IFNULL(s.nombreseccion, 'Sin seccion') AS seccion "
+        L"FROM alumnos a "
+        L"LEFT JOIN alumnos_cursos ac ON a.id_alumnos = ac.id_alumnos "
+        L"LEFT JOIN cursos c ON ac.idcursos = c.idcursos "
+        L"LEFT JOIN alumnos_seccion asc2 ON a.id_alumnos = asc2.id_alumnos "
+        L"LEFT JOIN secciones s ON asc2.idsecciones = s.idsecciones "
+        L"GROUP BY a.id_alumnos, a.nombres, a.apellidos, a.carnet, s.nombreseccion";
+
+    SQLRETURN ret = SQLExecDirect(hStmt, (SQLWCHAR*)sql.c_str(), SQL_NTS);
+
+    if (ret == SQL_SUCCESS || ret == SQL_SUCCESS_WITH_INFO) {
+        SQLWCHAR id[10], nombres[100], apellidos[100], carnet[50], cursos[300], seccion[100];
+        SQLLEN ind1, ind2, ind3, ind4, ind5, ind6;
+
+        while (SQLFetch(hStmt) == SQL_SUCCESS) {
+            SQLGetData(hStmt, 1, SQL_C_WCHAR, id, sizeof(id), &ind1);
+            SQLGetData(hStmt, 2, SQL_C_WCHAR, nombres, sizeof(nombres), &ind2);
+            SQLGetData(hStmt, 3, SQL_C_WCHAR, apellidos, sizeof(apellidos), &ind3);
+            SQLGetData(hStmt, 4, SQL_C_WCHAR, carnet, sizeof(carnet), &ind4);
+            SQLGetData(hStmt, 5, SQL_C_WCHAR, cursos, sizeof(cursos), &ind5);
+            SQLGetData(hStmt, 6, SQL_C_WCHAR, seccion, sizeof(seccion), &ind6);
+
+            wcout << id << L" | " << nombres << L" | " << apellidos << L" | "
+                << carnet << L" | " << cursos << L" | " << seccion << endl;
+        }
+    }
+    else {
+        mostrarError(SQL_HANDLE_STMT, hStmt);
+    }
+    SQLFreeHandle(SQL_HANDLE_STMT, hStmt);
+}
+
+void insertarAlumno() {
+    wstring nombres, apellidos, carnet;
+    wcout << L"\n--- Grabar Alumno ---" << endl;
+    wcout << L"Nombres: "; wcin >> nombres;
+    wcout << L"Apellidos: "; wcin >> apellidos;
+    wcout << L"Carnet: "; wcin >> carnet;
+
+    wstring sql = L"INSERT INTO alumnos (nombres, apellidos, carnet) VALUES ('" +
+        nombres + L"', '" + apellidos + L"', '" + carnet + L"')";
+
+    if (ejecutarSQL(sql))
+        wcout << L"Alumno grabado correctamente." << endl;
+}
+
+void actualizarAlumno() {
+    wstring id, nombres, apellidos, carnet;
+    wcout << L"\n--- Modificar Alumno ---" << endl;
+    wcout << L"ID del alumno a modificar: "; wcin >> id;
+    wcout << L"Nuevos nombres: "; wcin >> nombres;
+    wcout << L"Nuevos apellidos: "; wcin >> apellidos;
+    wcout << L"Nuevo carnet: "; wcin >> carnet;
+
+    wstring sql = L"UPDATE alumnos SET nombres='" + nombres + L"', apellidos='" +
+        apellidos + L"', carnet='" + carnet + L"' WHERE id_alumnos=" + id;
+
+    if (ejecutarSQL(sql))
+        wcout << L"Alumno modificado correctamente." << endl;
+}
+
+void eliminarAlumno() {
+    wstring id;
+    wcout << L"\n--- Eliminar Alumno ---" << endl;
+    wcout << L"ID del alumno a eliminar: "; wcin >> id;
+
+    // Eliminar relaciones primero
+    ejecutarSQL(L"DELETE FROM alumnos_cursos WHERE id_alumnos=" + id);
+    ejecutarSQL(L"DELETE FROM alumnos_seccion WHERE id_alumnos=" + id);
+
+    wstring sql = L"DELETE FROM alumnos WHERE id_alumnos=" + id;
+    if (ejecutarSQL(sql))
+        wcout << L"Alumno eliminado correctamente." << endl;
+}
+
+void menuAlumnos() {
+    int op;
+    do {
+        wcout << L"\n===== MODULO ALUMNOS =====" << endl;
+        wcout << L"1. Listar" << endl;
+        wcout << L"2. Grabar" << endl;
+        wcout << L"3. Modificar" << endl;
+        wcout << L"4. Eliminar" << endl;
+        wcout << L"5. Regresar" << endl;
+        wcout << L"Opcion: "; wcin >> op;
+
+        switch (op) {
+        case 1: listarAlumnos(); break;
+        case 2: insertarAlumno(); break;
+        case 3: actualizarAlumno(); break;
+        case 4: eliminarAlumno(); break;
+        case 5: break;
+        default: wcout << L"Opcion invalida." << endl;
+        }
+    } while (op != 5);
+}
+
+// =============================================
+// ===== MODULO CURSOS =====
+// =============================================
+
+void listarCursos() {
+    wcout << L"\n===== LISTADO DE CURSOS =====" << endl;
+    wcout << L"ID  | Nombre          | Codigo" << endl;
+    wcout << L"----------------------------" << endl;
+
+    SQLAllocHandle(SQL_HANDLE_STMT, hDbc, &hStmt);
+    SQLRETURN ret = SQLExecDirect(hStmt, (SQLWCHAR*)L"SELECT idcursos, nombrecurso, codigo FROM cursos", SQL_NTS);
+
+    if (ret == SQL_SUCCESS || ret == SQL_SUCCESS_WITH_INFO) {
+        SQLWCHAR id[10], nombre[100], codigo[50];
+        SQLLEN ind1, ind2, ind3;
+        while (SQLFetch(hStmt) == SQL_SUCCESS) {
+            SQLGetData(hStmt, 1, SQL_C_WCHAR, id, sizeof(id), &ind1);
+            SQLGetData(hStmt, 2, SQL_C_WCHAR, nombre, sizeof(nombre), &ind2);
+            SQLGetData(hStmt, 3, SQL_C_WCHAR, codigo, sizeof(codigo), &ind3);
+            wcout << id << L" | " << nombre << L" | " << codigo << endl;
+        }
+    }
+    SQLFreeHandle(SQL_HANDLE_STMT, hStmt);
+}
+
+void insertarCurso() {
+    wstring nombre, codigo;
+    wcout << L"\n--- Grabar Curso ---" << endl;
+    wcout << L"Nombre del curso: "; wcin >> nombre;
+    wcout << L"Codigo: "; wcin >> codigo;
+
+    wstring sql = L"INSERT INTO cursos (nombrecurso, codigo) VALUES ('" + nombre + L"', '" + codigo + L"')";
+    if (ejecutarSQL(sql))
+        wcout << L"Curso grabado correctamente." << endl;
+}
+
+void actualizarCurso() {
+    wstring id, nombre, codigo;
+    wcout << L"\n--- Modificar Curso ---" << endl;
+    wcout << L"ID del curso a modificar: "; wcin >> id;
+    wcout << L"Nuevo nombre: "; wcin >> nombre;
+    wcout << L"Nuevo codigo: "; wcin >> codigo;
+
+    wstring sql = L"UPDATE cursos SET nombrecurso='" + nombre + L"', codigo='" + codigo + L"' WHERE idcursos=" + id;
+    if (ejecutarSQL(sql))
+        wcout << L"Curso modificado correctamente." << endl;
+}
+
+void eliminarCurso() {
+    wstring id;
+    wcout << L"\n--- Eliminar Curso ---" << endl;
+    wcout << L"ID del curso a eliminar: "; wcin >> id;
+
+    // Verificar si tiene alumnos asignados
+    SQLAllocHandle(SQL_HANDLE_STMT, hDbc, &hStmt);
+    wstring check = L"SELECT COUNT(*) FROM alumnos_cursos WHERE idcursos=" + id;
+    SQLExecDirect(hStmt, (SQLWCHAR*)check.c_str(), SQL_NTS);
+    SQLWCHAR count[10]; SQLLEN ind;
+    SQLFetch(hStmt);
+    SQLGetData(hStmt, 1, SQL_C_WCHAR, count, sizeof(count), &ind);
+    SQLFreeHandle(SQL_HANDLE_STMT, hStmt);
+
+    if (wcscmp(count, L"0") != 0) {
+        wcout << L"No se puede eliminar: el curso tiene alumnos asignados." << endl;
+        return;
+    }
+
+    wstring sql = L"DELETE FROM cursos WHERE idcursos=" + id;
+    if (ejecutarSQL(sql))
+        wcout << L"Curso eliminado correctamente." << endl;
+}
+
+void menuCursos() {
+    int op;
+    do {
+        wcout << L"\n===== MODULO CURSOS =====" << endl;
+        wcout << L"1. Listar" << endl;
+        wcout << L"2. Grabar" << endl;
+        wcout << L"3. Modificar" << endl;
+        wcout << L"4. Eliminar" << endl;
+        wcout << L"5. Regresar" << endl;
+        wcout << L"Opcion: "; wcin >> op;
+
+        switch (op) {
+        case 1: listarCursos(); break;
+        case 2: insertarCurso(); break;
+        case 3: actualizarCurso(); break;
+        case 4: eliminarCurso(); break;
+        case 5: break;
+        default: wcout << L"Opcion invalida." << endl;
+        }
+    } while (op != 5);
+}
+
+// =============================================
+// ===== MODULO SECCIONES =====
+// =============================================
+
+void listarSecciones() {
+    wcout << L"\n===== LISTADO DE SECCIONES =====" << endl;
+    wcout << L"ID  | Nombre | Jornada" << endl;
+    wcout << L"------------------------" << endl;
+
+    SQLAllocHandle(SQL_HANDLE_STMT, hDbc, &hStmt);
+    SQLExecDirect(hStmt, (SQLWCHAR*)L"SELECT idsecciones, nombreseccion, jornada FROM secciones", SQL_NTS);
+
+    SQLWCHAR id[10], nombre[100], jornada[50]; SQLLEN ind1, ind2, ind3;
+    while (SQLFetch(hStmt) == SQL_SUCCESS) {
+        SQLGetData(hStmt, 1, SQL_C_WCHAR, id, sizeof(id), &ind1);
+        SQLGetData(hStmt, 2, SQL_C_WCHAR, nombre, sizeof(nombre), &ind2);
+        SQLGetData(hStmt, 3, SQL_C_WCHAR, jornada, sizeof(jornada), &ind3);
+        wcout << id << L" | " << nombre << L" | " << jornada << endl;
+    }
+    SQLFreeHandle(SQL_HANDLE_STMT, hStmt);
+}
+
+void insertarSeccion() {
+    wstring nombre, jornada;
+    wcout << L"\n--- Grabar Seccion ---" << endl;
+    wcout << L"Nombre de la seccion: "; wcin >> nombre;
+    wcout << L"Jornada (M/V): "; wcin >> jornada;
+
+    wstring sql = L"INSERT INTO secciones (nombreseccion, jornada) VALUES ('" + nombre + L"', '" + jornada + L"')";
+    if (ejecutarSQL(sql))
+        wcout << L"Seccion grabada correctamente." << endl;
+}
+
+void actualizarSeccion() {
+    wstring id, nombre, jornada;
+    wcout << L"\n--- Modificar Seccion ---" << endl;
+    wcout << L"ID de la seccion a modificar: "; wcin >> id;
+    wcout << L"Nuevo nombre: "; wcin >> nombre;
+    wcout << L"Nueva jornada (M/V): "; wcin >> jornada;
+
+    wstring sql = L"UPDATE secciones SET nombreseccion='" + nombre + L"', jornada='" + jornada + L"' WHERE idsecciones=" + id;
+    if (ejecutarSQL(sql))
+        wcout << L"Seccion modificada correctamente." << endl;
+}
+
+void eliminarSeccion() {
+    wstring id;
+    wcout << L"\n--- Eliminar Seccion ---" << endl;
+    wcout << L"ID de la seccion a eliminar: "; wcin >> id;
+
+    // Verificar si tiene alumnos asignados
+    SQLAllocHandle(SQL_HANDLE_STMT, hDbc, &hStmt);
+    wstring check = L"SELECT COUNT(*) FROM alumnos_seccion WHERE idsecciones=" + id;
+    SQLExecDirect(hStmt, (SQLWCHAR*)check.c_str(), SQL_NTS);
+    SQLWCHAR count[10]; SQLLEN ind;
+    SQLFetch(hStmt);
+    SQLGetData(hStmt, 1, SQL_C_WCHAR, count, sizeof(count), &ind);
+    SQLFreeHandle(SQL_HANDLE_STMT, hStmt);
+
+    if (wcscmp(count, L"0") != 0) {
+        wcout << L"No se puede eliminar: la seccion tiene alumnos asignados." << endl;
+        return;
+    }
+
+    wstring sql = L"DELETE FROM secciones WHERE idsecciones=" + id;
+    if (ejecutarSQL(sql))
+        wcout << L"Seccion eliminada correctamente." << endl;
+}
+
+void menuSecciones() {
+    int op;
+    do {
+        wcout << L"\n===== MODULO SECCIONES =====" << endl;
+        wcout << L"1. Listar" << endl;
+        wcout << L"2. Grabar" << endl;
+        wcout << L"3. Modificar" << endl;
+        wcout << L"4. Eliminar" << endl;
+        wcout << L"5. Regresar" << endl;
+        wcout << L"Opcion: "; wcin >> op;
+
+        switch (op) {
+        case 1: listarSecciones(); break;
+        case 2: insertarSeccion(); break;
+        case 3: actualizarSeccion(); break;
+        case 4: eliminarSeccion(); break;
+        case 5: break;
+        default: wcout << L"Opcion invalida." << endl;
+        }
+    } while (op != 5);
+}
+
+// =============================================
+// ===== MODULO ALUMNOS - CURSOS =====
+// =============================================
+
+void listarAlumnosCursos() {
+    wcout << L"\n===== ASIGNACIONES ALUMNO - CURSO =====" << endl;
+    wcout << L"ID  | Alumno               | Curso" << endl;
+    wcout << L"------------------------------------" << endl;
+
+    SQLAllocHandle(SQL_HANDLE_STMT, hDbc, &hStmt);
+    wstring sql = L"SELECT ac.idalumnos_cursos, CONCAT(a.nombres, ' ', a.apellidos), c.nombrecurso "
+        L"FROM alumnos_cursos ac "
+        L"JOIN alumnos a ON ac.id_alumnos = a.id_alumnos "
+        L"JOIN cursos c ON ac.idcursos = c.idcursos";
+    SQLExecDirect(hStmt, (SQLWCHAR*)sql.c_str(), SQL_NTS);
+
+    SQLWCHAR id[10], alumno[200], curso[100]; SQLLEN ind1, ind2, ind3;
+    while (SQLFetch(hStmt) == SQL_SUCCESS) {
+        SQLGetData(hStmt, 1, SQL_C_WCHAR, id, sizeof(id), &ind1);
+        SQLGetData(hStmt, 2, SQL_C_WCHAR, alumno, sizeof(alumno), &ind2);
+        SQLGetData(hStmt, 3, SQL_C_WCHAR, curso, sizeof(curso), &ind3);
+        wcout << id << L" | " << alumno << L" | " << curso << endl;
+    }
+    SQLFreeHandle(SQL_HANDLE_STMT, hStmt);
+}
+
+void asignarCursoAlumno() {
+    wstring idAlumno, idCurso;
+    wcout << L"\n--- Asignar Curso a Alumno ---" << endl;
+    listarAlumnos();
+    wcout << L"ID del alumno: "; wcin >> idAlumno;
+    listarCursos();
+    wcout << L"ID del curso: "; wcin >> idCurso;
+
+    // Verificar si ya esta asignado
+    SQLAllocHandle(SQL_HANDLE_STMT, hDbc, &hStmt);
+    wstring check = L"SELECT COUNT(*) FROM alumnos_cursos WHERE id_alumnos=" + idAlumno + L" AND idcursos=" + idCurso;
+    SQLExecDirect(hStmt, (SQLWCHAR*)check.c_str(), SQL_NTS);
+    SQLWCHAR count[10]; SQLLEN ind;
+    SQLFetch(hStmt);
+    SQLGetData(hStmt, 1, SQL_C_WCHAR, count, sizeof(count), &ind);
+    SQLFreeHandle(SQL_HANDLE_STMT, hStmt);
+
+    if (wcscmp(count, L"0") != 0) {
+        wcout << L"Este alumno ya tiene asignado ese curso." << endl;
+        return;
+    }
+
+    wstring sql = L"INSERT INTO alumnos_cursos (id_alumnos, idcursos) VALUES (" + idAlumno + L", " + idCurso + L")";
+    if (ejecutarSQL(sql))
+        wcout << L"Curso asignado correctamente." << endl;
+}
+
+void eliminarAsignacionCurso() {
+    wstring id;
+    wcout << L"\n--- Eliminar Asignacion Curso ---" << endl;
+    listarAlumnosCursos();
+    wcout << L"ID de la asignacion a eliminar: "; wcin >> id;
+
+    wstring sql = L"DELETE FROM alumnos_cursos WHERE idalumnos_cursos=" + id;
+    if (ejecutarSQL(sql))
+        wcout << L"Asignacion eliminada correctamente." << endl;
+}
+
+void menuAlumnosCursos() {
+    int op;
+    do {
+        wcout << L"\n===== MODULO ALUMNOS - CURSOS =====" << endl;
+        wcout << L"1. Listar asignaciones" << endl;
+        wcout << L"2. Asignar curso a alumno" << endl;
+        wcout << L"3. Eliminar asignacion" << endl;
+        wcout << L"4. Regresar" << endl;
+        wcout << L"Opcion: "; wcin >> op;
+
+        switch (op) {
+        case 1: listarAlumnosCursos(); break;
+        case 2: asignarCursoAlumno(); break;
+        case 3: eliminarAsignacionCurso(); break;
+        case 4: break;
+        default: wcout << L"Opcion invalida." << endl;
+        }
+    } while (op != 4);
+}
+
+// =============================================
+// ===== MODULO ALUMNOS - SECCION =====
+// =============================================
+
+void listarAlumnosSeccion() {
+    wcout << L"\n===== ASIGNACIONES ALUMNO - SECCION =====" << endl;
+    wcout << L"ID  | Alumno               | Seccion | Jornada" << endl;
+    wcout << L"------------------------------------------------" << endl;
+
+    SQLAllocHandle(SQL_HANDLE_STMT, hDbc, &hStmt);
+    wstring sql = L"SELECT asc2.idalumnos_seccion, CONCAT(a.nombres, ' ', a.apellidos), s.nombreseccion, s.jornada "
+        L"FROM alumnos_seccion asc2 "
+        L"JOIN alumnos a ON asc2.id_alumnos = a.id_alumnos "
+        L"JOIN secciones s ON asc2.idsecciones = s.idsecciones";
+    SQLExecDirect(hStmt, (SQLWCHAR*)sql.c_str(), SQL_NTS);
+
+    SQLWCHAR id[10], alumno[200], seccion[100], jornada[50]; SQLLEN ind1, ind2, ind3, ind4;
+    while (SQLFetch(hStmt) == SQL_SUCCESS) {
+        SQLGetData(hStmt, 1, SQL_C_WCHAR, id, sizeof(id), &ind1);
+        SQLGetData(hStmt, 2, SQL_C_WCHAR, alumno, sizeof(alumno), &ind2);
+        SQLGetData(hStmt, 3, SQL_C_WCHAR, seccion, sizeof(seccion), &ind3);
+        SQLGetData(hStmt, 4, SQL_C_WCHAR, jornada, sizeof(jornada), &ind4);
+        wcout << id << L" | " << alumno << L" | " << seccion << L" | " << jornada << endl;
+    }
+    SQLFreeHandle(SQL_HANDLE_STMT, hStmt);
+}
+
+void asignarSeccionAlumno() {
+    wstring idAlumno, idSeccion;
+    wcout << L"\n--- Asignar Seccion a Alumno ---" << endl;
+    listarAlumnos();
+    wcout << L"ID del alumno: "; wcin >> idAlumno;
+    listarSecciones();
+    wcout << L"ID de la seccion: "; wcin >> idSeccion;
+
+    // Verificar si ya tiene una seccion activa
+    SQLAllocHandle(SQL_HANDLE_STMT, hDbc, &hStmt);
+    wstring check = L"SELECT COUNT(*) FROM alumnos_seccion WHERE id_alumnos=" + idAlumno;
+    SQLExecDirect(hStmt, (SQLWCHAR*)check.c_str(), SQL_NTS);
+    SQLWCHAR count[10]; SQLLEN ind;
+    SQLFetch(hStmt);
+    SQLGetData(hStmt, 1, SQL_C_WCHAR, count, sizeof(count), &ind);
+    SQLFreeHandle(SQL_HANDLE_STMT, hStmt);
+
+    if (wcscmp(count, L"0") != 0) {
+        wcout << L"Este alumno ya tiene una seccion asignada. Use la opcion Modificar." << endl;
+        return;
+    }
+
+    wstring sql = L"INSERT INTO alumnos_seccion (id_alumnos, idsecciones) VALUES (" + idAlumno + L", " + idSeccion + L")";
+    if (ejecutarSQL(sql))
+        wcout << L"Seccion asignada correctamente." << endl;
+}
+
+void modificarSeccionAlumno() {
+    wstring id, idSeccion;
+    wcout << L"\n--- Modificar Seccion de Alumno ---" << endl;
+    listarAlumnosSeccion();
+    wcout << L"ID de la asignacion a modificar: "; wcin >> id;
+    listarSecciones();
+    wcout << L"Nueva seccion ID: "; wcin >> idSeccion;
+
+    wstring sql = L"UPDATE alumnos_seccion SET idsecciones=" + idSeccion + L" WHERE idalumnos_seccion=" + id;
+    if (ejecutarSQL(sql))
+        wcout << L"Seccion modificada correctamente." << endl;
+}
+
+void eliminarAsignacionSeccion() {
+    wstring id;
+    wcout << L"\n--- Eliminar Asignacion Seccion ---" << endl;
+    listarAlumnosSeccion();
+    wcout << L"ID de la asignacion a eliminar: "; wcin >> id;
+
+    wstring sql = L"DELETE FROM alumnos_seccion WHERE idalumnos_seccion=" + id;
+    if (ejecutarSQL(sql))
+        wcout << L"Asignacion eliminada correctamente." << endl;
+}
+
+void menuAlumnosSeccion() {
+    int op;
+    do {
+        wcout << L"\n===== MODULO ALUMNOS - SECCION =====" << endl;
+        wcout << L"1. Listar asignaciones" << endl;
+        wcout << L"2. Asignar seccion a alumno" << endl;
+        wcout << L"3. Modificar seccion" << endl;
+        wcout << L"4. Eliminar asignacion" << endl;
+        wcout << L"5. Regresar" << endl;
+        wcout << L"Opcion: "; wcin >> op;
+
+        switch (op) {
+        case 1: listarAlumnosSeccion(); break;
+        case 2: asignarSeccionAlumno(); break;
+        case 3: modificarSeccionAlumno(); break;
+        case 4: eliminarAsignacionSeccion(); break;
+        case 5: break;
+        default: wcout << L"Opcion invalida." << endl;
+        }
+    } while (op != 5);
+}
+
+// =============================================
+// ===== MENU PRINCIPAL =====
+// =============================================
+
+void mostrarMenuPrincipal() {
+    int op;
+    do {
+        wcout << L"\n========================================" << endl;
+        wcout << L"       SISTEMA UNIVERSIDAD              " << endl;
+        wcout << L"========================================" << endl;
+        wcout << L"1. Alumnos" << endl;
+        wcout << L"2. Cursos" << endl;
+        wcout << L"3. Secciones" << endl;
+        wcout << L"4. Alumnos - Cursos" << endl;
+        wcout << L"5. Alumnos - Seccion" << endl;
+        wcout << L"6. Salir" << endl;
+        wcout << L"========================================" << endl;
+        wcout << L"Opcion: "; wcin >> op;
+
+        switch (op) {
+        case 1: menuAlumnos(); break;
+        case 2: menuCursos(); break;
+        case 3: menuSecciones(); break;
+        case 4: menuAlumnosCursos(); break;
+        case 5: menuAlumnosSeccion(); break;
+        case 6: break;
+        default: wcout << L"Opcion invalida. Intente de nuevo." << endl;
+        }
+    } while (op != 6);
+}
+
+// =============================================
+// ===== MAIN =====
+// =============================================
+
+int main() {
+    if (!conectar()) {
+        wcout << L"No se pudo conectar a la base de datos." << endl;
+        return 1;
+    }
+
+    mostrarMenuPrincipal();
+    desconectar();
+    return 0;
+}
